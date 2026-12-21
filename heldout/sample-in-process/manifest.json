@@ -1,0 +1,10 @@
+{
+  "schema": "rx-heldout/1",
+  "mode": "in_process",
+  "copyTo": "__rx_heldout__",
+  "tests": [
+    { "file": "c1-words.test.mjs", "criteria": ["C1"], "expect": 2, "title": "Words must be joined in lower case by single hyphens" },
+    { "file": "c2-edges.test.mjs", "criteria": ["C2"], "expect": 2, "title": "Signs and spaces at the edges must leave no hyphen behind" }
+  ],
+  "support": ["in-process-helpers.mjs"]
+}

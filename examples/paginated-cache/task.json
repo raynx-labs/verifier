@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "packageVersion": "1",
+  "generatedAt": "2026-12-18T00:00:00Z",
+  "taskId": "RX-900",
+  "title": "Paginated list endpoint with a cache",
+  "type": "backend",
+  "stream": "sample",
+  "internHandle": "sample-student",
+  "platformUrl": "https://platform.example",
+  "repoUrl": "",
+  "branch": "task/RX-900",
+  "baseRef": "",
+  "aiPolicy": "allowed_with_disclosure",
+  "criteria": [
+    { "id": "C1", "text": "GET /items answers one page with items, page, pageSize, total and totalPages, in the order of the inventory service, and asks the inventory service for that page only." },
+    { "id": "C2", "text": "A page or page size that is not a whole number from 1 upward, a page size above the limit, and a repeated parameter are refused with status 400 and an error message, without a call to the inventory service." },
+    { "id": "C3", "text": "A repeated request within the cache lifetime is answered without calling the inventory service, and the inventory service is called again once the lifetime has passed." },
+    { "id": "C4", "text": "Identical requests that arrive together share one call to the inventory service, different pages do not wait for each other, and a failed call answers 502 and is not kept." },
+    { "id": "C5", "text": "POST /items sends the item to the inventory service, answers 201 and clears every cached page; a wrong body is refused with status 400." }
+  ],
+  "allowedPaths": [ "src/**", "tests/**", "README.md" ],
+  "commands": {
+    "install": { "run": "" },
+    "build": { "run": "", "tool": "", "versionCommand": "" },
+    "lint": { "run": "", "tool": "", "versionCommand": "" },
+    "format": { "run": "", "tool": "", "versionCommand": "" },
+    "unit_tests": { "run": "node --test --test-reporter=tap tests/*.test.mjs", "tool": "node:test", "versionCommand": "node --version" },
+    "integration_tests": { "run": "", "tool": "", "versionCommand": "" },
+    "dependency_audit": { "run": "", "tool": "", "versionCommand": "" },
+    "security_scan": { "run": "", "tool": "", "versionCommand": "" }
+  },
+  "requiredChecks": [ "unit_tests", "secret_scan" ],
+  "docPaths": [],
+  "design": {
+    "required": true,
+    "naAllowed": [ "Data model changes", "Rollback or recovery" ]
+  },
+  "benchmark": { "required": false },
+  "runtime": { "image": "node:20-bookworm-slim" },
+  "heldout": { "key": "sample-paginated-cache" },
+  "qcProfile": {
+    "layout": {
+      "controllers": [ "src/controllers/**" ],
+      "services": [ "src/services/**" ],
+      "data": [ "src/inventory-client.mjs" ],
+      "package": [ "dev/fake-upstream.mjs", "tests/acceptance.test.mjs" ]
+    },
+    "requires": {
+      "pagination": true,
+      "configurable": [
+        {
+          "label": "the page size limit",
+          "pattern": "\\b(maxPageSize|MAX_PAGE_SIZE|pageSizeLimit|PAGE_SIZE_LIMIT)\\s*[=:]\\s*\\d"
+        },
+        {
+          "label": "the cache lifetime",
+          "pattern": "\\b(cacheTtlMs|CACHE_TTL_MS|ttlMs|TTL_MS|lifetime|LIFETIME)\\s*[=:]\\s*\\d"
+        }
+      ]
+    }
+  }
+}

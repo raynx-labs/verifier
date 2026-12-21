@@ -1,0 +1,236 @@
+# The studio's verifier, as a reusable workflow (contract rx-verify/1, Addendum A).
+#
+# A task repository calls this file from its thin caller, .github/workflows/qc.yml:
+#
+#   jobs:
+#     verify:
+#       uses: <org>/<verifier repo>/.github/workflows/verify.yml@<tag>
+#       with:
+#         task-id: "RX-101"
+#
+# In production the folder verifier/ of the templates repository is the root of the verifier
+# repository, so this file is at .github/workflows/verify.yml there. That repository can be public:
+# it holds the rules and the code, and only worked sample held-out tests (keys starting "sample-").
+# The real held-out tests of a task are a bundle on the platform.
+#
+# Two jobs, split by what they may do:
+#   check  contents: read and id-token: write. Its first work, before any of the student's code
+#          runs, is to fetch the task's held-out bundle from the platform with an identity token
+#          whose audience is "<origin>#heldout=<task id>@<commit>". The bundle goes to
+#          $RUNNER_TEMP/heldout: outside the student's checkout, and never mounted into a container.
+#          Then it runs the verifier. Every command that runs the student's code runs in a
+#          container with no network, as a non-root user, on a scratch copy, with an allow-list of
+#          variables that never includes the runner's own (ACTIONS_*, GITHUB_*, RUNNER_*).
+#   post   id-token: write only. Checks out nothing of the student's and runs none of their code.
+#          Validates the report, asks GitHub for a token bound to the report's bytes, and sends it.
+#
+# How post knows it sends what check wrote: check gives the SHA-256 of report.json as a job output,
+# and keeps the report under an artifact name it makes up at random, also a job output. Any other
+# job of the same run (a job the student adds to their caller, say) can upload an artifact, but it
+# cannot change another job's outputs. post.mjs refuses a file whose bytes hash to anything else.
+#
+# The task itself: before anything else, check asks the platform for the studio's copy of task.json
+# (rx-task/1, audience "<origin>#task=<task id>@<commit>") and the verifier works from that copy.
+# The repository's task.json is only compared with it; any difference is a blocking finding.
+# When the platform holds no copy, the repository's file is used, the report says so, and the
+# platform does not accept the work without a person.
+#
+# The held-out key comes from the studio's copy of task.json. Only when the platform holds no copy is
+# the repository's task.json (a sparse checkout of that one file, read as data) used to learn it. A
+# fetch that failed, a 404 for a task that declares held-out tests, or a bundle for another key
+# makes heldout_tests "fail", never "pass" and never "skipped".
+#
+# The job fails only when the run itself fails. Findings never fail it.
+#
+# FOR THE OWNER, before the first tag (see verifier/docs/workflow.md):
+#   1. VERIFIER_REPOSITORY and VERIFIER_REF below: the repository this file lives in and the tag
+#      this copy is released as. Set both in the commit that the tag points at.
+#   2. PLATFORM_URL below: the platform's origin. The platform must accept the audiences
+#      "<this origin>#sha256=<hex>" and "<this origin>#heldout=<task id>@<commit>", so its
+#      VERIFIER_AUDIENCE must be unset or equal to this origin.
+#   3. The verifier repository is meant to be public. No secret is passed in, and none is needed.
+#   4. The actions below are pinned to major tags, not to full commit hashes, because the hashes
+#      could not be confirmed where this file was written. Replace each tag with the full commit
+#      hash of that release before students depend on it.
+
+name: Verify
+
+on:
+  workflow_call:
+    inputs:
+      task-id:
+        description: The task id, for example RX-101. Must equal taskId in the task's task.json.
+        required: true
+        type: string
+
+# Nothing by default. Each job asks for exactly what it needs.
+permissions: {}
+
+env:
+  VERIFIER_REPOSITORY: "raynx-labs/verifier"   # OWNER: set before tagging
+  VERIFIER_REF: "v1"                             # OWNER: the tag this copy is released as
+  PLATFORM_URL: "https://labs.raynxai.com"          # OWNER: the platform's origin
+  # The container image is not set here: the studio's copy of task.json names the task's runtime
+  # (node, go or rust) and lib/runtimes.mjs maps it to a fixed official image.
+
+jobs:
+  check:
+    name: Check the commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # What post needs to send exactly the report this job wrote. Job outputs cannot be changed by another job.
+    outputs:
+      report-sha256: ${{ steps.seal.outputs.sha256 }}
+      artifact: ${{ steps.seal.outputs.artifact }}
+    permissions:
+      contents: read
+      id-token: write   # only for the fetch of the held-out bundle; see the run step for how it is kept from the student's code
+    steps:
+      # OWNER: pin to a full commit hash (see note 4 above).
+      - name: Check out the verifier
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.VERIFIER_REPOSITORY }}
+          ref: ${{ env.VERIFIER_REF }}
+          path: rx-verifier
+          persist-credentials: false
+
+      - name: Set up Node for the verifier itself
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # task.json alone, to learn the held-out key. It is read as data; nothing of the student's runs.
+      - name: Read task.json of the contributor's commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: rx-task
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            task.json
+          sparse-checkout-cone-mode: false
+
+      # Before any of the student's code. The tests go to $RUNNER_TEMP/heldout, outside every
+      # checkout and outside anything a container sees. Only counts are printed. A failed fetch
+      # still lets the run go on: run.mjs reads the status file and reports heldout_tests "fail".
+      - name: Fetch the held-out tests from the platform
+        env:
+          TASK_ID: ${{ inputs.task-id }}
+        run: |
+          node rx-verifier/fetch-heldout.mjs \
+            --platform "$PLATFORM_URL" \
+            --task-id "$TASK_ID" \
+            --sha "$GITHUB_SHA" \
+            --task rx-task/task.json \
+            --target "$RUNNER_TEMP/heldout" \
+            --status "$RUNNER_TEMP/heldout-status.json" \
+            --manifest-out "$RUNNER_TEMP/task-manifest.json" \
+            --expect-workflow "$VERIFIER_REPOSITORY/.github/workflows/verify.yml@refs/tags/$VERIFIER_REF"
+
+      - name: Check out the contributor's commit, read only
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: submission
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The verifier's one dependency, the TypeScript parser. No install scripts run.
+      - name: Install the verifier
+        working-directory: rx-verifier
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # Nothing of the student's runs on this machine: run.mjs hands every such command to Docker
+      # with --network none, a non-root user, only a scratch copy mounted and only the variables on
+      # its allow-list. It prints counts only; the output of the student's commands and of the
+      # held-out tests never reaches this log. "env -u" starts run.mjs without the two variables
+      # that let a process ask for an identity token: the fetch is done, and nothing after it needs one.
+      - name: Run the verifier
+        env:
+          TASK_ID: ${{ inputs.task-id }}
+        run: |
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+          node rx-verifier/run.mjs \
+            --repo submission \
+            --task submission/task.json \
+            --task-manifest "$RUNNER_TEMP/task-manifest.json" \
+            --task-id "$TASK_ID" \
+            --sha "$GITHUB_SHA" \
+            --out rx-out/report.json \
+            --md rx-out/report.md \
+            --sandbox docker \
+            --heldout-root "$RUNNER_TEMP/heldout" \
+            --harness-root "$RUNNER_TEMP/heldout" \
+            --heldout-status "$RUNNER_TEMP/heldout-status.json" \
+            --infra-live
+
+      - name: Show the report on the run page
+        run: cat rx-out/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # The SHA-256 of report.json and a name nobody can guess for the artifact, as job outputs.
+      - name: Seal the report
+        id: seal
+        run: |
+          echo "sha256=$(sha256sum rx-out/report.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "artifact=rx-verify-$(openssl rand -hex 16)" >> "$GITHUB_OUTPUT"
+
+      # OWNER: pin to a full commit hash (see note 4 above).
+      - name: Keep the report for the post job
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.seal.outputs.artifact }}
+          path: |
+            rx-out/report.json
+            rx-out/report.md
+          if-no-files-found: error
+          retention-days: 14
+
+  post:
+    name: Send the report
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      id-token: write
+    steps:
+      # Only the three files post.mjs needs. Nothing of the student's repository is checked out here.
+      - name: Check out the sender
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.VERIFIER_REPOSITORY }}
+          ref: ${{ env.VERIFIER_REF }}
+          path: rx-verifier
+          persist-credentials: false
+          sparse-checkout: |
+            post.mjs
+            lib/post.mjs
+            schema.mjs
+            package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Fetch the report
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.check.outputs.artifact }}
+          path: rx-report
+
+      # post.mjs first checks that report.json hashes to the value check gave as a job output, and
+      # refuses to send anything else. Then it validates the body against schema.mjs, hashes the exact
+      # bytes it sends, asks for a token with audience "<origin>#sha256=<hex>" and POSTs. The token is
+      # never printed.
+      - name: Send the report to the platform
+        env:
+          REPORT_SHA256: ${{ needs.check.outputs.report-sha256 }}
+        run: |
+          node rx-verifier/post.mjs \
+            --report rx-report/report.json \
+            --expect-sha256 "$REPORT_SHA256" \
+            --platform "$PLATFORM_URL" \
+            --expect-workflow "$VERIFIER_REPOSITORY/.github/workflows/verify.yml@refs/tags/$VERIFIER_REF"

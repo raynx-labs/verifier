@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "packageVersion": "1",
+  "generatedAt": "2026-12-18T00:00:00Z",
+  "taskId": "RX-207",
+  "title": "Zero-downtime rolling update with readiness probes",
+  "type": "devops",
+  "stream": "platform",
+  "internHandle": "sample-student",
+  "platformUrl": "https://portal.example",
+  "repoUrl": "",
+  "branch": "task/RX-207",
+  "baseRef": "",
+  "aiPolicy": "allowed_with_disclosure",
+  "criteria": [
+    { "id": "C1", "text": "The Deployment named web has a readiness probe that asks GET /readyz." },
+    { "id": "C2", "text": "The Deployment replaces its pods with a rolling update that never takes a ready pod away before its replacement is ready (maxUnavailable 0)." },
+    { "id": "C3", "text": "A rollout to a new image tag completes and leaves at least two pods available." },
+    { "id": "C4", "text": "No request to the Service named web fails while the rollout runs." }
+  ],
+  "allowedPaths": ["app/**", "k8s/**", "Dockerfile", ".dockerignore", "docs/**", "README.md"],
+  "commands": {
+    "install": { "run": "" },
+    "build": { "run": "", "tool": "", "versionCommand": "" },
+    "lint": { "run": "", "tool": "", "versionCommand": "" },
+    "format": { "run": "", "tool": "", "versionCommand": "" },
+    "unit_tests": { "run": "", "tool": "", "versionCommand": "" },
+    "integration_tests": { "run": "", "tool": "", "versionCommand": "" },
+    "dependency_audit": { "run": "", "tool": "", "versionCommand": "" },
+    "security_scan": { "run": "", "tool": "", "versionCommand": "" }
+  },
+  "requiredChecks": ["secret_scan"],
+  "docPaths": [],
+  "design": { "required": true, "naAllowed": ["Data model changes", "API changes"] },
+  "benchmark": { "required": false },
+  "qcProfile": {
+    "layout": {
+      "services": ["app/**"],
+      "tests": ["tests/**"]
+    },
+    "requires": { "zeroDowntime": true }
+  },
+  "infra": {
+    "mode": "kind",
+    "harness": "rolling-update",
+    "image": {
+      "context": ".",
+      "dockerfile": "Dockerfile",
+      "tag": "rx-rolling:1.0.0",
+      "extraTags": ["rx-rolling:1.0.1"]
+    },
+    "kind": {
+      "clusterName": "rx-verify",
+      "manifests": ["k8s/"],
+      "namespace": "rx-rolling",
+      "loadImage": true,
+      "nodeImage": "",
+      "harnessManifests": ["prober.yaml"]
+    },
+    "ready": [
+      { "title": "The Deployment web becomes ready", "run": "kubectl -n $NAMESPACE rollout status deploy/web --timeout=120s", "timeoutSeconds": 150 },
+      { "title": "The prober starts", "run": "kubectl -n $NAMESPACE rollout status deploy/rx-prober --timeout=90s", "timeoutSeconds": 120, "harness": true }
+    ],
+    "control": [
+      {
+        "title": "The prober reaches the Service while nothing is changed",
+        "settleSeconds": 15,
+        "run": "kubectl -n $NAMESPACE logs deploy/rx-prober --tail=-1 | grep -cx OK",
+        "expect": { "atLeast": 20 }
+      },
+      {
+        "title": "No probe fails while nothing is changed",
+        "run": "kubectl -n $NAMESPACE logs deploy/rx-prober --tail=-1 | grep -cx FAIL",
+        "expect": { "stdout": "0" }
+      }
+    ],
+    "actions": [
+      { "id": "roll", "title": "Roll the Deployment to the next image tag", "run": "kubectl -n $NAMESPACE set image deploy/web web=rx-rolling:1.0.1", "timeoutSeconds": 60 }
+    ],
+    "assertions": [
+      {
+        "id": "A1", "criterion": "C1", "title": "The Deployment has a readiness probe on /readyz",
+        "run": "kubectl -n $NAMESPACE get deploy web -o jsonpath={.spec.template.spec.containers[0].readinessProbe.httpGet.path}",
+        "expect": { "stdout": "/readyz" }
+      },
+      {
+        "id": "A2", "criterion": "C2", "title": "The Deployment uses the RollingUpdate strategy",
+        "run": "kubectl -n $NAMESPACE get deploy web -o jsonpath={.spec.strategy.type}",
+        "expect": { "stdout": "RollingUpdate" }
+      },
+      {
+        "id": "A3", "criterion": "C2", "title": "The rolling update never takes a ready pod away early (maxUnavailable is 0)",
+        "run": "kubectl -n $NAMESPACE get deploy web -o jsonpath={.spec.strategy.rollingUpdate.maxUnavailable}",
+        "expect": { "stdout": "0" }
+      },
+      {
+        "id": "A4", "criterion": "C3", "title": "The rollout to the next image tag completes", "after": "roll",
+        "run": "kubectl -n $NAMESPACE rollout status deploy/web --timeout=150s",
+        "expect": { "exitCode": 0 }, "timeoutSeconds": 180
+      },
+      {
+        "id": "A5", "criterion": "C3", "title": "The Deployment runs the next image tag", "after": "roll",
+        "run": "kubectl -n $NAMESPACE get deploy web -o jsonpath={.spec.template.spec.containers[0].image}",
+        "expect": { "stdout": "rx-rolling:1.0.1" }
+      },
+      {
+        "id": "A6", "criterion": "C4", "title": "No request to the Service failed while the rollout ran", "after": "roll",
+        "settleSeconds": 5,
+        "run": "kubectl -n $NAMESPACE logs deploy/rx-prober --tail=-1 | grep -cx FAIL",
+        "expect": { "stdout": "0" }
+      },
+      {
+        "id": "A7", "criterion": "C3", "title": "The rollout history shows a second revision",
+        "run": "kubectl -n $NAMESPACE rollout history deploy/web",
+        "expect": { "matches": "^2\\s" }
+      },
+      {
+        "id": "A8", "criterion": "C3", "title": "At least two pods are available after the rollout",
+        "run": "kubectl -n $NAMESPACE get deploy web -o jsonpath={.status.availableReplicas}",
+        "expect": { "atLeast": 2 }
+      }
+    ],
+    "timeouts": { "buildSeconds": 600, "upSeconds": 300, "totalSeconds": 1200 }
+  }
+}

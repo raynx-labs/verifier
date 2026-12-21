@@ -1,0 +1,15 @@
+{
+  "name": "rx-verifier",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The studio-owned code checker for internship task submissions. Produces the rx-verify/1 report.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "rules": "node scripts/gen-rules-md.mjs",
+    "verify": "node run.mjs"
+  },
+  "dependencies": {
+    "typescript": "5.9.3"
+  }
+}

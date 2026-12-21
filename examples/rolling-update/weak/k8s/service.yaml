@@ -1,0 +1,17 @@
+# The stable address the prober and every other client use.
+# Only pods that pass their readiness probe receive traffic through it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: rx-rolling
+  labels:
+    app: web
+spec:
+  type: ClusterIP
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

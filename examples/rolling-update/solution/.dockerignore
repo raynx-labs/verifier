@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+k8s
+docs
+qc
+hooks
+tools
+evidence
+.studio
+*.md
+.env
+.env.*

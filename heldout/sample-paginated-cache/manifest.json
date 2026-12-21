@@ -1,0 +1,21 @@
+{
+  "schema": "rx-heldout/1",
+  "mode": "black_box",
+  "service": {
+    "start": "node src/server.mjs",
+    "port": 8080,
+    "ready": { "path": "/healthz", "status": 200, "timeoutSeconds": 20 },
+    "env": { "CACHE_TTL_MS": "800", "PAGE_SIZE_DEFAULT": "7", "PAGE_SIZE_MAX": "50" }
+  },
+  "harness": [
+    { "name": "upstream", "file": "harness/upstream.mjs", "start": "node /rx-harness/upstream.mjs", "port": 9090, "ready": { "path": "/__ready", "timeoutSeconds": 20 } }
+  ],
+  "tests": [
+    { "file": "c1-pages.checks.mjs", "criteria": ["C1"], "title": "Pages must have the right items, order and totals, also at the edges" },
+    { "file": "c2-bad-input.checks.mjs", "criteria": ["C2"], "title": "Wrong page numbers and page sizes must be refused with status 400" },
+    { "file": "c3-cache-expiry.checks.mjs", "criteria": ["C3"], "title": "Repeated reads must come from the cache for its lifetime and not longer" },
+    { "file": "c4-concurrency.checks.mjs", "criteria": ["C4"], "title": "Identical requests at the same time must share one call to the inventory service" },
+    { "file": "c5-invalidation.checks.mjs", "criteria": ["C5"], "title": "A write must clear every cached page" }
+  ],
+  "checkTimeoutSeconds": 20
+}

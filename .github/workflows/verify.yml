@@ -68,7 +68,7 @@ permissions: {}
 
 env:
   VERIFIER_REPOSITORY: "raynx-labs/verifier"   # OWNER: set before tagging
-  VERIFIER_REF: "v2"                             # OWNER: the tag this copy is released as
+  VERIFIER_REF: "v3"                             # OWNER: the tag this copy is released as
   PLATFORM_URL: "https://labs.raynxai.com"          # OWNER: the platform's origin
   # The container image is not set here: the studio's copy of task.json names the task's runtime
   # (node, go or rust) and lib/runtimes.mjs maps it to a fixed official image.
